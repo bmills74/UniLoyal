@@ -1,17 +1,34 @@
 import { PropsWithChildren } from "react";
+import { RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { ScrollView, StyleSheet, View } from "react-native";
 
 type ScreenContainerProps = PropsWithChildren<{
   scrollable?: boolean;
+  refreshing?: boolean;
+  onRefresh?: () => void;
 }>;
 
 export function ScreenContainer({
   children,
   scrollable = false,
+  refreshing = false,
+  onRefresh,
 }: ScreenContainerProps) {
   const content = scrollable ? (
-    <ScrollView contentContainerStyle={styles.scrollContent}>{children}</ScrollView>
+    <ScrollView
+      style={styles.scrollView}
+      contentContainerStyle={styles.scrollContent}
+      contentInsetAdjustmentBehavior="automatic"
+      showsVerticalScrollIndicator={false}
+      bounces={false}
+      refreshControl={
+        onRefresh ? (
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#0f766e" />
+        ) : undefined
+      }
+    >
+      {children}
+    </ScrollView>
   ) : (
     <View style={styles.content}>{children}</View>
   );
@@ -33,9 +50,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 24,
   },
+  scrollView: {
+    flex: 1,
+  },
   scrollContent: {
+    flexGrow: 1,
     paddingHorizontal: 20,
-    paddingVertical: 24,
+    paddingTop: 24,
+    paddingBottom: 40,
     gap: 16,
   },
 });

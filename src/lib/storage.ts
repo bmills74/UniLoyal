@@ -24,6 +24,34 @@ export function buildOriginalReceiptPath(
   return `receipts/${safeUserId}/${safeReceiptId}/original.${extension}`;
 }
 
+export function buildReceiptPageOriginalPath(
+  userId: string,
+  receiptId: string,
+  pageId: string,
+  fileName: string,
+) {
+  const safeUserId = sanitizePathSegment(userId);
+  const safeReceiptId = sanitizePathSegment(receiptId);
+  const safePageId = sanitizePathSegment(pageId);
+  const extension = getFileExtension(fileName);
+
+  return `receipts/${safeUserId}/${safeReceiptId}/pages/${safePageId}.${extension}`;
+}
+
+export function buildCaptureAssetOriginalPath(
+  userId: string,
+  batchId: string,
+  assetId: string,
+  fileName: string,
+) {
+  const safeUserId = sanitizePathSegment(userId);
+  const safeBatchId = sanitizePathSegment(batchId);
+  const safeAssetId = sanitizePathSegment(assetId);
+  const extension = getFileExtension(fileName);
+
+  return `receipts/${safeUserId}/batches/${safeBatchId}/assets/${safeAssetId}.${extension}`;
+}
+
 export function buildThumbnailPath(userId: string, receiptId: string) {
   const safeUserId = sanitizePathSegment(userId);
   const safeReceiptId = sanitizePathSegment(receiptId);

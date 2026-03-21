@@ -1,38 +1,220 @@
-import { useMemo, useState } from "react";
-import { StyleSheet, TextInput, View } from "react-native";
+import { useEffect, useMemo, useState } from "react";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { Alert, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
+import { CaptureBatchList } from "@/src/components/capture-batch-list";
 import { ReceiptList } from "@/src/components/receipt-list";
 import { ScreenContainer } from "@/src/components/screen-container";
 import { useReceiptSearch } from "@/src/hooks/use-receipt-search";
 import { useReceipts } from "@/src/hooks/use-receipts";
+import { DashboardCategory } from "@/src/types/dashboard";
+import { Receipt } from "@/src/types/receipt";
+
+function formatDuplicateAmount(receipt: Receipt) {
+  if (receipt.totalAmount === null) {
+    return "Total pending";
+  }
+
+  if (!receipt.currency) {
+    return receipt.totalAmount.toFixed(2);
+  }
+
+  return `${receipt.currency} ${receipt.totalAmount.toFixed(2)}`;
+}
 
 export default function SearchScreen() {
-  const [query, setQuery] = useState("");
-  const { receipts, loading, refreshing, error, reload, removeReceipt } = useReceipts();
-  const filteredReceipts = useReceiptSearch(receipts, query);
+  const router = useRouter();
+  const params = useLocalSearchParams<{
+    query?: string;
+    category?: DashboardCategory;
+    month?: "current";
+    duplicate?: "review";
+  }>();
+  const [query, setQuery] = useState(params.query ?? "");
+  const [deletingDuplicates, setDeletingDuplicates] = useState(false);
+  const {
+    receipts,
+    captureBatches,
+    loading,
+    refreshing,
+    error,
+    reload,
+    removeReceipt,
+    removeCaptureBatch,
+  } = useReceipts();
+  const effectiveQuery = query;
+  const activeCategory = params.category ?? null;
+  const activeMonth = params.month ?? null;
+
+  useEffect(() => {
+    setQuery(params.query ?? "");
+  }, [params.query]);
+
+  const filteredReceipts = useReceiptSearch(receipts, effectiveQuery, {
+    category: activeCategory,
+    month: activeMonth,
+  });
+  const duplicateReceipts = useMemo(
+    () => receipts.filter((receipt) => receipt.status === "duplicate"),
+    [receipts],
+  );
+  const regularFilteredReceipts = useMemo(
+    () => filteredReceipts.filter((receipt) => receipt.status !== "duplicate"),
+    [filteredReceipts],
+  );
   const description = useMemo(() => {
-    if (!query.trim()) {
+    const filters = [
+      activeCategory ? activeCategory : null,
+      activeMonth === "current" ? "This month" : null,
+    ].filter(Boolean);
+
+    if (!effectiveQuery.trim() && filters.length === 0) {
       return "Search by retailer, OCR text, amount, status, or date.";
     }
 
-    return `Showing results for "${query.trim()}".`;
-  }, [query]);
+    if (effectiveQuery.trim() && filters.length > 0) {
+      return `Showing ${filters.join(" · ")} filtered by "${effectiveQuery.trim()}".`;
+    }
+
+    if (effectiveQuery.trim()) {
+      return `Showing results for "${effectiveQuery.trim()}".`;
+    }
+
+    return `Showing ${filters.join(" · ")}.`;
+  }, [activeCategory, activeMonth, effectiveQuery]);
+
+  const hasDrilldownFilters = Boolean(
+    activeCategory || activeMonth || params.duplicate === "review",
+  );
+
+  async function deleteAllDuplicates() {
+    if (duplicateReceipts.length === 0 || deletingDuplicates) {
+      return;
+    }
+
+    setDeletingDuplicates(true);
+
+    try {
+      for (const receipt of duplicateReceipts) {
+        await removeReceipt(receipt);
+      }
+    } finally {
+      setDeletingDuplicates(false);
+    }
+  }
 
   return (
-    <ScreenContainer>
+    <ScreenContainer scrollable>
+      <CaptureBatchList batches={captureBatches} onDelete={removeCaptureBatch} />
+      {duplicateReceipts.length > 0 ? (
+        <View
+          style={[
+            styles.duplicateSection,
+            params.duplicate === "review" ? styles.duplicateSectionActive : null,
+          ]}
+        >
+          <View style={styles.duplicateHeader}>
+            <View style={styles.duplicateCopy}>
+              <Text style={styles.duplicateTitle}>Duplicate review</Text>
+              <Text style={styles.duplicateDescription}>
+                Review duplicates here first, then delete the extra copies you do not want to keep.
+              </Text>
+            </View>
+            <Pressable
+              disabled={deletingDuplicates}
+              onPress={() =>
+                Alert.alert(
+                  "Delete all duplicates?",
+                  `Delete ${duplicateReceipts.length} duplicate receipt${duplicateReceipts.length === 1 ? "" : "s"}? This cannot be undone.`,
+                  [
+                    { text: "Cancel", style: "cancel" },
+                    {
+                      text: "Delete all",
+                      style: "destructive",
+                      onPress: () => {
+                        void deleteAllDuplicates();
+                      },
+                    },
+                  ],
+                )
+              }
+            >
+              <Text
+                style={[
+                  styles.deleteAllText,
+                  deletingDuplicates ? styles.deleteAllTextDisabled : null,
+                ]}
+              >
+                {deletingDuplicates ? "Deleting..." : "Delete all"}
+              </Text>
+            </Pressable>
+          </View>
+          <View style={styles.duplicateList}>
+            {duplicateReceipts.map((receipt) => (
+              <View key={receipt.id} style={styles.duplicateCard}>
+                <View style={styles.duplicateCardTop}>
+                  <View style={styles.duplicateCardCopy}>
+                    <Text style={styles.duplicateRetailer}>
+                      {receipt.retailerName ?? "Duplicate receipt"}
+                    </Text>
+                    <Text style={styles.duplicateMeta}>
+                      {receipt.purchaseAt ?? "Purchase date pending"} · {formatDuplicateAmount(receipt)}
+                    </Text>
+                  </View>
+                  <Text style={styles.duplicateBadge}>Duplicate</Text>
+                </View>
+                <View style={styles.duplicateActions}>
+                  <Pressable onPress={() => router.push(`/receipt/${receipt.id}`)}>
+                    <Text style={styles.viewText}>View</Text>
+                  </Pressable>
+                  <Pressable onPress={() => void removeReceipt(receipt)}>
+                    <Text style={styles.deleteText}>Delete</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ))}
+          </View>
+        </View>
+      ) : null}
       <View style={styles.searchBox}>
         <TextInput
-          value={query}
+          value={effectiveQuery}
           onChangeText={setQuery}
           placeholder="Search receipts"
           autoCapitalize="none"
           style={styles.input}
         />
       </View>
+      {hasDrilldownFilters ? (
+        <View style={styles.filterBanner}>
+          <View style={styles.filterCopy}>
+            <Text style={styles.filterLabel}>Active drilldown</Text>
+            <Text style={styles.filterText}>
+              {[
+                params.duplicate === "review" ? "Duplicate review" : null,
+                activeCategory,
+                activeMonth === "current" ? "This month" : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </Text>
+          </View>
+          <Pressable
+            onPress={() =>
+              router.replace({
+                pathname: "/(tabs)/search",
+                params: effectiveQuery.trim() ? { query: effectiveQuery.trim() } : {},
+              })
+            }
+          >
+            <Text style={styles.clearText}>Clear</Text>
+          </Pressable>
+        </View>
+      ) : null}
       <ReceiptList
         title="Search"
         description={description}
-        receipts={filteredReceipts}
+        receipts={regularFilteredReceipts}
         loading={loading}
         refreshing={refreshing}
         error={error}
@@ -45,8 +227,128 @@ export default function SearchScreen() {
 }
 
 const styles = StyleSheet.create({
+  duplicateSection: {
+    marginBottom: 16,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: "#e9d5ff",
+    backgroundColor: "#faf5ff",
+    padding: 18,
+    gap: 14,
+  },
+  duplicateSectionActive: {
+    borderColor: "#c084fc",
+  },
+  duplicateHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    gap: 12,
+  },
+  duplicateCopy: {
+    flex: 1,
+    gap: 4,
+  },
+  duplicateTitle: {
+    fontSize: 20,
+    fontWeight: "700",
+    color: "#18181b",
+  },
+  duplicateDescription: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: "#5b5563",
+  },
+  deleteAllText: {
+    color: "#b91c1c",
+    fontWeight: "700",
+  },
+  deleteAllTextDisabled: {
+    opacity: 0.55,
+  },
+  duplicateList: {
+    gap: 10,
+  },
+  duplicateCard: {
+    backgroundColor: "#ffffff",
+    borderWidth: 1,
+    borderColor: "#e9d5ff",
+    borderRadius: 16,
+    padding: 16,
+    gap: 10,
+  },
+  duplicateCardTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  duplicateCardCopy: {
+    flex: 1,
+    gap: 4,
+  },
+  duplicateRetailer: {
+    fontSize: 17,
+    fontWeight: "700",
+    color: "#18181b",
+  },
+  duplicateMeta: {
+    fontSize: 14,
+    color: "#71717a",
+  },
+  duplicateBadge: {
+    color: "#6b21a8",
+    fontSize: 12,
+    fontWeight: "700",
+    textTransform: "uppercase",
+    letterSpacing: 0.6,
+  },
+  duplicateActions: {
+    flexDirection: "row",
+    gap: 16,
+  },
+  viewText: {
+    color: "#0f766e",
+    fontWeight: "600",
+  },
+  deleteText: {
+    color: "#b91c1c",
+    fontWeight: "600",
+  },
   searchBox: {
     marginBottom: 16,
+  },
+  filterBanner: {
+    marginBottom: 16,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: "#bbf7d0",
+    backgroundColor: "#f0fdf4",
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: 12,
+  },
+  filterCopy: {
+    flex: 1,
+    gap: 4,
+  },
+  filterLabel: {
+    fontSize: 12,
+    textTransform: "uppercase",
+    letterSpacing: 0.8,
+    color: "#166534",
+    fontWeight: "700",
+  },
+  filterText: {
+    fontSize: 15,
+    color: "#14532d",
+    fontWeight: "600",
+  },
+  clearText: {
+    color: "#0f766e",
+    fontWeight: "700",
   },
   input: {
     borderWidth: 1,

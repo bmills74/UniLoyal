@@ -1,19 +1,37 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { useAuth } from "@/src/hooks/use-auth";
 import { receiptService } from "@/src/services/receipt-service";
-import { Receipt, ReceiptUpdateInput, ReceiptUploadInput } from "@/src/types/receipt";
+import { CaptureBatch } from "@/src/types/capture";
+import {
+  Receipt,
+  ReceiptItem,
+  ReceiptPage,
+  ReceiptUpdateInput,
+  ReceiptUploadInput,
+} from "@/src/types/receipt";
 
-export function useReceipts() {
+type UseReceiptsOptions = {
+  enablePolling?: boolean;
+  includeItems?: boolean;
+};
+
+export function useReceipts(options?: UseReceiptsOptions) {
   const { user } = useAuth();
+  const enablePolling = options?.enablePolling ?? true;
+  const includeItems = options?.includeItems ?? false;
   const [receipts, setReceipts] = useState<Receipt[]>([]);
+  const [captureBatches, setCaptureBatches] = useState<CaptureBatch[]>([]);
+  const [items, setItems] = useState<ReceiptItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function load(options?: { silent?: boolean }) {
+  const load = useCallback(async (options?: { silent?: boolean }) => {
     if (!user) {
       setReceipts([]);
+      setCaptureBatches([]);
+      setItems([]);
       setLoading(false);
       setRefreshing(false);
       return;
@@ -30,8 +48,18 @@ export function useReceipts() {
     setError(null);
 
     try {
-      const nextReceipts = await receiptService.listReceipts(user.id);
+      const [nextReceipts, nextCaptureBatches] = await Promise.all([
+        receiptService.listReceipts(user.id),
+        receiptService.listActiveCaptureBatches(user.id),
+      ]);
       setReceipts(nextReceipts);
+      setCaptureBatches(nextCaptureBatches);
+
+      if (includeItems) {
+        setItems(await receiptService.listReceiptItems(user.id));
+      } else {
+        setItems([]);
+      }
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "Unable to load receipts.");
     } finally {
@@ -41,14 +69,14 @@ export function useReceipts() {
         setLoading(false);
       }
     }
-  }
+  }, [includeItems, user]);
 
   useEffect(() => {
     void load();
-  }, [user?.id]);
+  }, [load]);
 
   useEffect(() => {
-    if (!user) {
+    if (!user || !enablePolling) {
       return;
     }
 
@@ -59,7 +87,7 @@ export function useReceipts() {
     return () => {
       clearInterval(interval);
     };
-  }, [user?.id]);
+  }, [enablePolling, load, user]);
 
   async function createReceipt(input: ReceiptUploadInput) {
     if (!user) {
@@ -68,6 +96,16 @@ export function useReceipts() {
 
     const created = await receiptService.createReceipt(user.id, input);
     setReceipts((current) => [created, ...current]);
+    return created;
+  }
+
+  async function createReceiptBatch(input: ReceiptUploadInput): Promise<CaptureBatch> {
+    if (!user) {
+      throw new Error("You must be signed in.");
+    }
+
+    const created = await receiptService.createReceiptBatch(user.id, input);
+    setCaptureBatches((current) => [created, ...current.filter((batch) => batch.id !== created.id)]);
     return created;
   }
 
@@ -111,6 +149,22 @@ export function useReceipts() {
     return loaded;
   }
 
+  async function getReceiptPages(receiptId: string): Promise<ReceiptPage[]> {
+    if (!user) {
+      throw new Error("You must be signed in.");
+    }
+
+    return receiptService.getReceiptPages(user.id, receiptId);
+  }
+
+  async function getReceiptItems(receiptId: string): Promise<ReceiptItem[]> {
+    if (!user) {
+      throw new Error("You must be signed in.");
+    }
+
+    return receiptService.getReceiptItems(user.id, receiptId);
+  }
+
   async function removeReceipt(receipt: Receipt) {
     if (!user) {
       throw new Error("You must be signed in.");
@@ -118,6 +172,16 @@ export function useReceipts() {
 
     await receiptService.deleteReceipt(user.id, receipt);
     setReceipts((current) => current.filter((item) => item.id !== receipt.id));
+    setItems((current) => current.filter((item) => item.receiptId !== receipt.id));
+  }
+
+  async function removeCaptureBatch(batch: CaptureBatch) {
+    if (!user) {
+      throw new Error("You must be signed in.");
+    }
+
+    await receiptService.deleteCaptureBatch(user.id, batch);
+    setCaptureBatches((current) => current.filter((item) => item.id !== batch.id));
   }
 
   async function getReceiptPreviewUrl(receipt: Receipt) {
@@ -130,15 +194,21 @@ export function useReceipts() {
 
   return {
     receipts,
+    captureBatches,
+    items,
     loading,
     refreshing,
     error,
     reload: load,
     createReceipt,
+    createReceiptBatch,
     updateReceipt,
     retryReceiptProcessing,
     getReceipt,
+    getReceiptPages,
+    getReceiptItems,
     getReceiptPreviewUrl,
     removeReceipt,
+    removeCaptureBatch,
   };
 }

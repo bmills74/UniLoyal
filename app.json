@@ -6,14 +6,33 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
+    "android": {
+      "package": "com.brent.receiptrepository"
+    },
+    "ios": {
+      "bundleIdentifier": "com.brent.receiptrepository"
+    },
     "assetBundlePatterns": [
       "**/*"
     ],
     "plugins": [
-      "expo-router"
+      "expo-router",
+      "expo-font",
+      [
+        "expo-web-browser",
+        {
+          "experimentalLauncherActivity": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "71cca6df-3ec7-485f-ba7f-b4171c3d10a8"
+      }
     }
   }
 }

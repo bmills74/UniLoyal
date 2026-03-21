@@ -17,8 +17,12 @@ type ReceiptListProps = {
 };
 
 function formatAmount(receipt: Receipt) {
-  if (receipt.totalAmount === null || !receipt.currency) {
+  if (receipt.totalAmount === null) {
     return "Total pending";
+  }
+
+  if (!receipt.currency) {
+    return receipt.totalAmount.toFixed(2);
   }
 
   return `${receipt.currency} ${receipt.totalAmount.toFixed(2)}`;
@@ -42,10 +46,10 @@ export function ReceiptList({
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.description}>{description}</Text>
         </View>
-        <TouchableOpacity style={styles.refreshButton} onPress={onRefresh} disabled={refreshing}>
-          <Text style={styles.refreshText}>{refreshing ? "Refreshing..." : "Refresh"}</Text>
-        </TouchableOpacity>
       </View>
+      <Text style={styles.autoRefreshNote}>
+        Processed receipts will appear here automatically.
+      </Text>
       {loading ? <ActivityIndicator size="large" color="#0f766e" /> : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {!loading && receipts.length === 0 ? (
@@ -65,11 +69,15 @@ export function ReceiptList({
             <ReceiptStatusBadge status={receipt.status} />
           </View>
           <Text style={styles.supporting}>
-            {receipt.failureReason
-              ? receipt.failureReason
-              : receipt.rawText
-                ? "OCR text available"
-                : "Original uploaded and waiting for extraction."}
+            {receipt.duplicateReason
+              ? receipt.duplicateReason
+              : receipt.failureReason
+                ? receipt.failureReason
+                : receipt.completionReason
+                  ? receipt.completionReason
+                  : receipt.rawText
+                    ? "OCR text available"
+                    : "Original uploaded and waiting for extraction."}
           </Text>
           <View style={styles.actions}>
             <Link href={`/receipt/${receipt.id}`}>View</Link>
@@ -90,9 +98,6 @@ const styles = StyleSheet.create({
   },
   header: {
     flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "flex-start",
-    gap: 12,
   },
   headerCopy: {
     flex: 1,
@@ -108,17 +113,9 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     color: "#52525b",
   },
-  refreshButton: {
-    minWidth: 108,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 999,
-    backgroundColor: "#e7e5e4",
-    alignItems: "center",
-  },
-  refreshText: {
-    fontWeight: "600",
-    color: "#18181b",
+  autoRefreshNote: {
+    fontSize: 13,
+    color: "#71717a",
   },
   error: {
     color: "#b91c1c",

@@ -6,6 +6,8 @@ const statusLabel: Record<ReceiptStatus, string> = {
   uploaded: "Uploaded",
   processing: "Processing",
   ready: "Ready",
+  incomplete: "Incomplete",
+  duplicate: "Duplicate",
   failed: "Failed",
 };
 
@@ -42,6 +44,12 @@ const stylesByStatus = StyleSheet.create({
   ready: {
     backgroundColor: "#dcfce7",
   },
+  incomplete: {
+    backgroundColor: "#e9d5ff",
+  },
+  duplicate: {
+    backgroundColor: "#ffedd5",
+  },
   failed: {
     backgroundColor: "#fee2e2",
   },
@@ -56,6 +64,12 @@ const textStylesByStatus = StyleSheet.create({
   },
   ready: {
     color: "#166534",
+  },
+  incomplete: {
+    color: "#6b21a8",
+  },
+  duplicate: {
+    color: "#9a3412",
   },
   failed: {
     color: "#b91c1c",
