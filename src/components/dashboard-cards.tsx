@@ -13,7 +13,7 @@ export function DashboardHeader({}: DashboardHeaderProps) {
     <View style={styles.header}>
       <View style={styles.headerCopy}>
         <Text style={styles.eyebrow}>Receipt Vault</Text>
-        <Text style={styles.title}>A calmer view of your spending.</Text>
+        <Text style={styles.title}>A calmer view of your spending.test</Text>
       </View>
       <View style={styles.headerActions}>
         <Link href="/(tabs)/add-receipt" asChild>

@@ -10,7 +10,10 @@
       "package": "com.brent.receiptrepository"
     },
     "ios": {
-      "bundleIdentifier": "com.brent.receiptrepository"
+      "bundleIdentifier": "com.brent.receiptrepository",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "assetBundlePatterns": [
       "**/*"

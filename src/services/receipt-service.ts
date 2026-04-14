@@ -460,7 +460,7 @@ export const receiptService = {
       .from("capture_batches")
       .select("*")
       .eq("user_id", userId)
-      .in("status", ["uploading", "queued", "processing", "needs_review"])
+      .in("status", ["uploading", "queued", "processing", "needs_review", "failed"])
       .order("created_at", { ascending: false });
 
     if (error) {
