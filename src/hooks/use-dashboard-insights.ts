@@ -2,13 +2,17 @@ import { useMemo } from "react";
 
 import {
   classifyReceiptCategory,
+  addMonths,
   formatDaysRemaining,
   formatReceiptCurrency,
   getCategoryColor,
   getDaysRemaining,
   getDominantCurrency,
   getLocalMonthLabel,
-  isInCurrentMonth,
+  getMonthKey,
+  getMonthYearLabel,
+  isInMonthKey,
+  isSameMonth,
   isRecentProcessedReceipt,
   isSpendEligibleReceipt,
 } from "@/src/lib/dashboard";
@@ -43,18 +47,51 @@ function getPurchasedItemPrice(item: ReceiptItem) {
   return item.lineTotal ?? item.unitPrice ?? item.pricePerUnit;
 }
 
+function getDailyInsightOffset(length: number) {
+  if (length <= 1) {
+    return 0;
+  }
+
+  const now = new Date();
+  const startOfYear = new Date(now.getFullYear(), 0, 1);
+  const dayOfYear = Math.floor((now.getTime() - startOfYear.getTime()) / 86_400_000);
+  return dayOfYear % length;
+}
+
+function pickDailyHighlights(
+  candidates: Array<DashboardHighlight & { priority: number }>,
+  limit: number,
+): DashboardHighlight[] {
+  const ranked = [...candidates]
+    .sort((left, right) => right.priority - left.priority)
+    .map(({ priority: _priority, ...highlight }) => highlight);
+
+  if (ranked.length <= limit) {
+    return ranked;
+  }
+
+  const offset = getDailyInsightOffset(ranked.length);
+  return [...ranked.slice(offset), ...ranked.slice(0, offset)].slice(0, limit);
+}
+
 export function useDashboardInsights(
   receipts: Receipt[],
   items: ReceiptItem[] = [],
+  selectedMonth = new Date(),
 ): DashboardInsights {
   return useMemo(() => {
+    const selectedMonthKey = getMonthKey(selectedMonth);
+    const selectedMonthIsThisYear = selectedMonth.getFullYear() === new Date().getFullYear();
+    const selectedMonthIsCurrent = isSameMonth(selectedMonth, new Date());
     const analyticsReceipts = receipts.filter(isSpendEligibleReceipt);
-    const thisMonthReceipts = analyticsReceipts.filter((receipt) => isInCurrentMonth(receipt.purchaseAt!));
+    const selectedMonthReceipts = analyticsReceipts.filter((receipt) =>
+      isInMonthKey(receipt.purchaseAt!, selectedMonthKey),
+    );
     const dominantCurrency =
-      getDominantCurrency(thisMonthReceipts) ?? getDominantCurrency(analyticsReceipts);
+      getDominantCurrency(selectedMonthReceipts) ?? getDominantCurrency(analyticsReceipts);
     const sameCurrencyMonthReceipts = dominantCurrency
-      ? thisMonthReceipts.filter((receipt) => receipt.currency === dominantCurrency)
-      : thisMonthReceipts;
+      ? selectedMonthReceipts.filter((receipt) => receipt.currency === dominantCurrency)
+      : selectedMonthReceipts;
 
     const totalThisMonth = sameCurrencyMonthReceipts.reduce(
       (sum, receipt) => sum + (receipt.totalAmount ?? 0),
@@ -81,8 +118,8 @@ export function useDashboardInsights(
       .slice(0, 3);
 
     const mixedCurrencyNote =
-      dominantCurrency && thisMonthReceipts.some((receipt) => receipt.currency !== dominantCurrency)
-        ? `Based on ${dominantCurrency} receipts this month.`
+      dominantCurrency && selectedMonthReceipts.some((receipt) => receipt.currency !== dominantCurrency)
+        ? `Based on ${dominantCurrency} receipts for this period.`
         : null;
 
     const receiptById = new Map(receipts.map((receipt) => [receipt.id, receipt] as const));
@@ -137,45 +174,164 @@ export function useDashboardInsights(
       });
     const duplicateCount = receipts.filter((receipt) => receipt.status === "duplicate").length;
 
-    const quantityByItem = new Map<
-      string,
-      { quantity: number; label: string }
-    >();
+    const selectedReceiptIds = new Set(selectedMonthReceipts.map((receipt) => receipt.id));
+    const selectedMonthHighlightCandidates = highlightCandidates.filter(({ receipt }) =>
+      selectedReceiptIds.has(receipt.id),
+    );
+    const monthQuantityByItem = new Map<string, { quantity: number; label: string }>();
 
-    for (const { item } of highlightCandidates) {
+    for (const { item } of selectedMonthHighlightCandidates) {
       const key = item.normalizedName.trim();
-      const existing = quantityByItem.get(key);
+      const existing = monthQuantityByItem.get(key);
 
-      quantityByItem.set(key, {
+      monthQuantityByItem.set(key, {
         quantity: (existing?.quantity ?? 0) + (item.quantity ?? 1),
         label: existing?.label ?? getItemDisplayName(item),
       });
     }
 
-    const mostBought = [...quantityByItem.entries()]
+    const monthMostBought = [...monthQuantityByItem.entries()]
       .sort((left, right) => right[1].quantity - left[1].quantity)[0];
-    const mostVisitedStore = [...analyticsReceipts.reduce<Map<string, number>>((accumulator, receipt) => {
-      const key = receipt.retailerName?.trim();
+    const monthMostVisitedStore = [...selectedMonthReceipts.reduce<Map<string, number>>(
+      (accumulator, receipt) => {
+        const key = receipt.retailerName?.trim();
 
-      if (!key) {
+        if (!key) {
+          return accumulator;
+        }
+
+        accumulator.set(key, (accumulator.get(key) ?? 0) + 1);
         return accumulator;
-      }
-
-      accumulator.set(key, (accumulator.get(key) ?? 0) + 1);
-      return accumulator;
-    }, new Map()).entries()].sort((left, right) => right[1] - left[1])[0];
-
-    const comparableCurrencyCandidates = dominantCurrency
-      ? highlightCandidates.filter(
+      },
+      new Map(),
+    ).entries()].sort((left, right) => right[1] - left[1])[0];
+    const monthComparableItemCandidates = dominantCurrency
+      ? selectedMonthHighlightCandidates.filter(
           ({ item, receipt }) => (item.currency ?? receipt.currency) === dominantCurrency,
         )
-      : highlightCandidates;
-
-    const mostExpensiveItem = [...comparableCurrencyCandidates].sort((left, right) => {
+      : selectedMonthHighlightCandidates;
+    const monthMostExpensiveItem = [...monthComparableItemCandidates].sort((left, right) => {
       const leftPrice = getPurchasedItemPrice(left.item) ?? 0;
       const rightPrice = getPurchasedItemPrice(right.item) ?? 0;
       return rightPrice - leftPrice;
     })[0];
+    const monthBiggestReceipt = [...sameCurrencyMonthReceipts].sort(
+      (left, right) => (right.totalAmount ?? 0) - (left.totalAmount ?? 0),
+    )[0];
+    const topCategory = categorySpends[0];
+
+    const highlights: DashboardHighlight[] = [
+      topCategory
+        ? {
+            id: "month-top-category",
+            text: `${topCategory.category} was your top category at ${formatReceiptCurrency(
+              topCategory.amount,
+              dominantCurrency,
+            )}`,
+          }
+        : null,
+      monthBiggestReceipt
+        ? {
+            id: "month-biggest-receipt",
+            text: `Biggest receipt: ${monthBiggestReceipt.retailerName ?? "Receipt"} ${formatReceiptCurrency(
+              monthBiggestReceipt.totalAmount ?? 0,
+              monthBiggestReceipt.currency,
+            )}`,
+            receiptId: monthBiggestReceipt.id,
+          }
+        : null,
+      monthMostBought
+        ? {
+            id: "month-most-bought",
+            text: `You bought ${monthMostBought[1].label.toLowerCase()} ${Math.round(monthMostBought[1].quantity)} times`,
+          }
+        : null,
+      monthMostVisitedStore && monthMostVisitedStore[1] >= 2
+        ? {
+            id: "month-most-visited-store",
+            text: `Most visited store: ${monthMostVisitedStore[0]}`,
+          }
+        : null,
+      monthMostExpensiveItem
+        ? {
+            id: "month-most-expensive-item",
+            text: `Highest item: ${getItemDisplayName(monthMostExpensiveItem.item)} ${formatReceiptCurrency(
+              getPurchasedItemPrice(monthMostExpensiveItem.item) ?? 0,
+              monthMostExpensiveItem.item.currency ?? monthMostExpensiveItem.receipt.currency,
+            )}`,
+            receiptId: monthMostExpensiveItem.receipt.id,
+          }
+        : null,
+    ].filter((highlight): highlight is DashboardHighlight => highlight !== null).slice(0, 4);
+
+    const rollingStart = addMonths(new Date(), -12);
+    const rollingReceipts = analyticsReceipts.filter(
+      (receipt) => new Date(receipt.purchaseAt!).getTime() >= rollingStart.getTime(),
+    );
+    const rollingReceiptIds = new Set(rollingReceipts.map((receipt) => receipt.id));
+    const rollingHighlightCandidates = highlightCandidates.filter(({ receipt }) =>
+      rollingReceiptIds.has(receipt.id),
+    );
+    const rollingDominantCurrency =
+      getDominantCurrency(rollingReceipts) ?? getDominantCurrency(analyticsReceipts);
+    const rollingComparableItemCandidates = rollingDominantCurrency
+      ? rollingHighlightCandidates.filter(
+          ({ item, receipt }) => (item.currency ?? receipt.currency) === rollingDominantCurrency,
+        )
+      : rollingHighlightCandidates;
+    const rollingQuantityByItem = new Map<string, { quantity: number; label: string }>();
+
+    for (const { item } of rollingHighlightCandidates) {
+      const key = item.normalizedName.trim();
+      const existing = rollingQuantityByItem.get(key);
+
+      rollingQuantityByItem.set(key, {
+        quantity: (existing?.quantity ?? 0) + (item.quantity ?? 1),
+        label: existing?.label ?? getItemDisplayName(item),
+      });
+    }
+
+    const rollingMostBought = [...rollingQuantityByItem.entries()]
+      .sort((left, right) => right[1].quantity - left[1].quantity)[0];
+    const rollingMostVisitedStore = [...rollingReceipts.reduce<Map<string, number>>(
+      (accumulator, receipt) => {
+        const key = receipt.retailerName?.trim();
+
+        if (!key) {
+          return accumulator;
+        }
+
+        accumulator.set(key, (accumulator.get(key) ?? 0) + 1);
+        return accumulator;
+      },
+      new Map(),
+    ).entries()].sort((left, right) => right[1] - left[1])[0];
+    const rollingSpendByCategory = rollingReceipts.reduce<Record<string, number>>(
+      (accumulator, receipt) => {
+        const category = classifyReceiptCategory(receipt);
+        accumulator[category] = (accumulator[category] ?? 0) + (receipt.totalAmount ?? 0);
+        return accumulator;
+      },
+      {},
+    );
+    const rollingTopCategory = Object.entries(rollingSpendByCategory)
+      .sort((left, right) => right[1] - left[1])[0];
+    const spendByMonth = rollingReceipts.reduce<Map<string, { label: string; amount: number }>>(
+      (accumulator, receipt) => {
+        const date = new Date(receipt.purchaseAt!);
+        const key = getMonthKey(date);
+        const current = accumulator.get(key) ?? { label: getMonthYearLabel(date), amount: 0 };
+        accumulator.set(key, {
+          ...current,
+          amount: current.amount + (receipt.totalAmount ?? 0),
+        });
+        return accumulator;
+      },
+      new Map(),
+    );
+    const highestSpendMonth = [...spendByMonth.values()].sort(
+      (left, right) => right.amount - left.amount,
+    )[0];
 
     const priceHistoryByItem = new Map<
       string,
@@ -186,7 +342,7 @@ export function useDashboardInsights(
       }>
     >();
 
-    for (const candidate of comparableCurrencyCandidates) {
+    for (const candidate of rollingComparableItemCandidates) {
       const comparablePrice = getComparableItemPrice(candidate.item);
 
       if (comparablePrice === null || comparablePrice <= 0) {
@@ -216,6 +372,13 @@ export function useDashboardInsights(
           receiptId: string;
         }
       | null = null;
+    let usualPrice:
+      | {
+          label: string;
+          average: number;
+          currency: string | null;
+        }
+      | null = null;
 
     for (const history of priceHistoryByItem.values()) {
       if (history.length < 3) {
@@ -227,6 +390,18 @@ export function useDashboardInsights(
           new Date(left.receipt.purchaseAt ?? left.receipt.createdAt).getTime() -
           new Date(right.receipt.purchaseAt ?? right.receipt.createdAt).getTime(),
       );
+
+      const average =
+        history.reduce((sum, entry) => sum + entry.comparablePrice, 0) / history.length;
+      const firstHistoryItem = history[0];
+
+      if (!usualPrice || history.length > 3) {
+        usualPrice = {
+          label: getItemDisplayName(firstHistoryItem.item),
+          average,
+          currency: firstHistoryItem.item.currency ?? firstHistoryItem.receipt.currency,
+        };
+      }
 
       for (let index = 2; index < history.length; index += 1) {
         const current = history[index];
@@ -265,44 +440,69 @@ export function useDashboardInsights(
       }
     }
 
-    const highlights: DashboardHighlight[] = [
-      mostBought
-        ? {
-            id: "most-bought",
-            text: `You bought ${mostBought[1].label.toLowerCase()} ${Math.round(mostBought[1].quantity)} times`,
-          }
-        : null,
-      mostVisitedStore && mostVisitedStore[1] >= 2
-        ? {
-            id: "most-visited-store",
-            text: `Your most visited store: ${mostVisitedStore[0]}`,
-          }
-        : null,
+    const patternCandidates: Array<DashboardHighlight & { priority: number }> = [
       highestAboveUsual
         ? {
-            id: "above-usual",
+            id: "pattern-above-usual",
             text: `${highestAboveUsual.label} cost ${Math.round(highestAboveUsual.percent)}% more than your usual price`,
             receiptId: highestAboveUsual.receiptId,
+            priority: 95,
           }
         : null,
       lowestBelowUsual
         ? {
-            id: "below-usual",
+            id: "pattern-below-usual",
             text: `${lowestBelowUsual.label} cost ${Math.round(Math.abs(lowestBelowUsual.percent))}% less than your usual price`,
             receiptId: lowestBelowUsual.receiptId,
+            priority: 90,
           }
         : null,
-      mostExpensiveItem
+      usualPrice
         ? {
-            id: "most-expensive-item",
-            text: `Most expensive item: ${getItemDisplayName(mostExpensiveItem.item)} ${formatReceiptCurrency(
-              getPurchasedItemPrice(mostExpensiveItem.item) ?? 0,
-              mostExpensiveItem.item.currency ?? mostExpensiveItem.receipt.currency,
+            id: "pattern-usual-price",
+            text: `Usual price for ${usualPrice.label.toLowerCase()}: ${formatReceiptCurrency(
+              usualPrice.average,
+              usualPrice.currency,
             )}`,
-            receiptId: mostExpensiveItem.receipt.id,
+            priority: 80,
           }
         : null,
-    ].filter((highlight): highlight is DashboardHighlight => highlight !== null);
+      rollingMostBought
+        ? {
+            id: "pattern-most-bought",
+            text: `Most repeated item: ${rollingMostBought[1].label} (${Math.round(rollingMostBought[1].quantity)} times)`,
+            priority: 70,
+          }
+        : null,
+      rollingMostVisitedStore && rollingMostVisitedStore[1] >= 2
+        ? {
+            id: "pattern-most-visited-store",
+            text: `Most visited store over 12 months: ${rollingMostVisitedStore[0]}`,
+            priority: 60,
+          }
+        : null,
+      rollingTopCategory
+        ? {
+            id: "pattern-top-category",
+            text: `Top 12-month category: ${rollingTopCategory[0]} at ${formatReceiptCurrency(
+              rollingTopCategory[1],
+              rollingDominantCurrency,
+            )}`,
+            priority: 50,
+          }
+        : null,
+      highestSpendMonth
+        ? {
+            id: "pattern-highest-spend-month",
+            text: `${highestSpendMonth.label} was your highest spend month at ${formatReceiptCurrency(
+              highestSpendMonth.amount,
+              rollingDominantCurrency,
+            )}`,
+            priority: 40,
+          }
+        : null,
+    ].filter((highlight): highlight is DashboardHighlight & { priority: number } => highlight !== null);
+    const patternHighlights = pickDailyHighlights(patternCandidates, 3);
 
     const returnReminderCandidates = analyticsReceipts
       .map((receipt) => {
@@ -357,27 +557,31 @@ export function useDashboardInsights(
         : null;
 
     return {
-      monthLabel: getLocalMonthLabel(),
-      heroTitle: "This Month",
+      monthKey: selectedMonthKey,
+      monthLabel: selectedMonthIsThisYear
+        ? getLocalMonthLabel(selectedMonth)
+        : getMonthYearLabel(selectedMonth),
+      heroTitle: selectedMonthIsCurrent ? "This Month" : "Month Summary",
       heroAmountLabel:
         totalThisMonth > 0
           ? formatReceiptCurrency(totalThisMonth, dominantCurrency)
           : "No spend captured yet",
       heroSubtitle:
         categorySpends.length > 0
-          ? "A quick view of your captured spending this month."
-          : "Upload a few receipts and your monthly view will start to take shape.",
+          ? "A quick view of your captured spending for this month."
+          : "No receipts found for this month yet.",
       heroReceiptCountLabel:
         sameCurrencyMonthReceipts.length > 0
           ? `${sameCurrencyMonthReceipts.length} ${sameCurrencyMonthReceipts.length === 1 ? "receipt" : "receipts"} captured`
           : null,
       categorySpends,
       highlights,
+      patternHighlights,
       recentReceipts,
       duplicateCount,
       reminder,
       dominantCurrency,
       mixedCurrencyNote,
     };
-  }, [items, receipts]);
+  }, [items, receipts, selectedMonth]);
 }

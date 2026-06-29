@@ -1,4 +1,4 @@
-import { useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { Alert, Text } from "react-native";
 
@@ -8,7 +8,8 @@ import { useReceipts } from "@/src/hooks/use-receipts";
 import { Receipt } from "@/src/types/receipt";
 
 export default function EditReceiptScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
+  const { id, focus } = useLocalSearchParams<{ id: string; focus?: string }>();
   const { receipts, updateReceipt, getReceipt } = useReceipts();
   const [receipt, setReceipt] = useState<Receipt | null>(
     receipts.find((item) => item.id === id) ?? null,
@@ -46,6 +47,12 @@ export default function EditReceiptScreen() {
         onSubmit={async (values) => {
           const updated = await updateReceipt(receipt.id, values);
           setReceipt(updated);
+
+          if (focus === "date") {
+            router.replace("/(tabs)/search");
+            return;
+          }
+
           Alert.alert("Receipt updated", "Your changes have been saved.");
         }}
       />

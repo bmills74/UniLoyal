@@ -37,19 +37,48 @@ export function DashboardSearchCard() {
   );
 }
 
-export function DashboardHeroCard({ insights }: { insights: DashboardInsights }) {
+type DashboardHeroCardProps = {
+  insights: DashboardInsights;
+  canGoNextMonth: boolean;
+  onPreviousMonth: () => void;
+  onNextMonth: () => void;
+};
+
+export function DashboardHeroCard({
+  insights,
+  canGoNextMonth,
+  onPreviousMonth,
+  onNextMonth,
+}: DashboardHeroCardProps) {
   return (
     <View style={styles.heroCard}>
       <View style={styles.heroHeader}>
-        <View>
+        <View style={styles.heroSummary}>
           <Text style={styles.heroTitle}>{insights.heroTitle}</Text>
           <Text style={styles.heroAmount}>{insights.heroAmountLabel}</Text>
           {insights.heroReceiptCountLabel ? (
             <Text style={styles.heroReceiptCount}>{insights.heroReceiptCountLabel}</Text>
           ) : null}
         </View>
-        <View style={styles.heroPill}>
-          <Text style={styles.heroPillText}>{insights.monthLabel}</Text>
+        <View style={styles.monthControl}>
+          <Pressable
+            accessibilityLabel="Previous month"
+            style={styles.monthButton}
+            onPress={onPreviousMonth}
+          >
+            <Ionicons name="chevron-back" size={18} color="#166534" />
+          </Pressable>
+          <View style={styles.heroPill}>
+            <Text style={styles.heroPillText}>{insights.monthLabel}</Text>
+          </View>
+          <Pressable
+            accessibilityLabel="Next month"
+            disabled={!canGoNextMonth}
+            style={[styles.monthButton, !canGoNextMonth ? styles.monthButtonDisabled : null]}
+            onPress={onNextMonth}
+          >
+            <Ionicons name="chevron-forward" size={18} color="#166534" />
+          </Pressable>
         </View>
       </View>
       <Text style={styles.heroSubtitle}>{insights.heroSubtitle}</Text>
@@ -62,7 +91,7 @@ export function DashboardHeroCard({ insights }: { insights: DashboardInsights })
                 pathname: "/(tabs)/search",
                 params: {
                   category: item.category,
-                  month: "current",
+                  month: insights.monthKey,
                 },
               }}
               asChild
@@ -99,7 +128,7 @@ export function DashboardHeroCard({ insights }: { insights: DashboardInsights })
 export function DashboardHighlightsCard({ insights }: { insights: DashboardInsights }) {
   return (
     <View style={styles.card}>
-      <Text style={styles.cardTitle}>Shopping Highlights</Text>
+      <Text style={styles.cardTitle}>Month Highlights</Text>
       {insights.highlights.length > 0 ? (
         <View style={styles.highlightsList}>
           {insights.highlights.map((highlight) => (
@@ -122,7 +151,43 @@ export function DashboardHighlightsCard({ insights }: { insights: DashboardInsig
         </View>
       ) : (
         <Text style={styles.emptyCopy}>
-          Add a few more itemized receipts and your shopping highlights will start to appear.
+          Add a few more receipts for this month and highlights will start to appear.
+        </Text>
+      )}
+    </View>
+  );
+}
+
+export function DashboardSpendingPatternsCard({ insights }: { insights: DashboardInsights }) {
+  return (
+    <View style={styles.card}>
+      <View style={styles.sectionHeader}>
+        <Text style={styles.cardTitle}>Spending Patterns</Text>
+        <Text style={styles.rangeText}>12 months</Text>
+      </View>
+      {insights.patternHighlights.length > 0 ? (
+        <View style={styles.highlightsList}>
+          {insights.patternHighlights.map((highlight) => (
+            highlight.receiptId ? (
+              <Link key={highlight.id} href={`/receipt/${highlight.receiptId}`} asChild>
+                <Pressable style={styles.highlightRow}>
+                  <View style={[styles.highlightDot, styles.patternDot]} />
+                  <Text style={[styles.highlightText, styles.highlightTextLink]}>
+                    {highlight.text}
+                  </Text>
+                </Pressable>
+              </Link>
+            ) : (
+              <View key={highlight.id} style={styles.highlightRow}>
+                <View style={[styles.highlightDot, styles.patternDot]} />
+                <Text style={styles.highlightText}>{highlight.text}</Text>
+              </View>
+            )
+          ))}
+        </View>
+      ) : (
+        <Text style={styles.emptyCopy}>
+          Patterns need a few repeat purchases or receipts across months before they can appear.
         </Text>
       )}
     </View>
@@ -306,12 +371,16 @@ const styles = StyleSheet.create({
   heroHeader: {
     flexDirection: "row",
     justifyContent: "space-between",
+    alignItems: "flex-start",
     gap: 12,
   },
   heroTitle: {
     fontSize: 16,
     color: "#166534",
     fontWeight: "700",
+  },
+  heroSummary: {
+    flex: 1,
   },
   heroAmount: {
     marginTop: 6,
@@ -325,6 +394,23 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: "#166534",
     fontWeight: "600",
+  },
+  monthControl: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    flexShrink: 0,
+  },
+  monthButton: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#dcfce7",
+  },
+  monthButtonDisabled: {
+    opacity: 0.38,
   },
   heroPill: {
     backgroundColor: "#dcfce7",
@@ -415,6 +501,13 @@ const styles = StyleSheet.create({
     color: "#0f766e",
     fontWeight: "600",
   },
+  rangeText: {
+    color: "#71717a",
+    fontSize: 13,
+    fontWeight: "700",
+    textTransform: "uppercase",
+    letterSpacing: 0.6,
+  },
   detailRow: {
     flexDirection: "row",
     justifyContent: "space-between",
@@ -456,6 +549,9 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     marginTop: 7,
     backgroundColor: "#0f766e",
+  },
+  patternDot: {
+    backgroundColor: "#5b8def",
   },
   highlightText: {
     flex: 1,

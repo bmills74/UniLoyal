@@ -66,6 +66,10 @@ const categoryRules: Array<{
       "shopping",
       "electronics",
       "store",
+      "deichmann",
+      "shoes",
+      "footwear",
+      "clothing",
     ],
   },
   {
@@ -114,12 +118,20 @@ const categoryRules: Array<{
     keywords: [],
   },
 ];
+const categorySet = new Set<DashboardCategory>(
+  categoryRules.map((rule) => rule.category),
+);
+const exactKeywordRules = new Set(["bp"]);
 
 function getReceiptSearchText(receipt: Receipt) {
   return `${receipt.retailerName ?? ""} ${receipt.rawText ?? ""}`.toLowerCase();
 }
 
 export function classifyReceiptCategory(receipt: Receipt): DashboardCategory {
+  if (receipt.category && categorySet.has(receipt.category as DashboardCategory)) {
+    return receipt.category as DashboardCategory;
+  }
+
   const haystack = getReceiptSearchText(receipt);
 
   for (const rule of categoryRules) {
@@ -127,12 +139,24 @@ export function classifyReceiptCategory(receipt: Receipt): DashboardCategory {
       continue;
     }
 
-    if (rule.keywords.some((keyword) => haystack.includes(keyword))) {
+    if (rule.keywords.some((keyword) => matchesCategoryKeyword(haystack, keyword))) {
       return rule.category;
     }
   }
 
   return "Other";
+}
+
+function matchesCategoryKeyword(haystack: string, keyword: string) {
+  if (keyword.includes("/") || keyword.includes("&") || keyword.includes("-")) {
+    return haystack.includes(keyword);
+  }
+
+  if (exactKeywordRules.has(keyword)) {
+    return new RegExp(`\\b${keyword}\\b`, "i").test(haystack);
+  }
+
+  return haystack.includes(keyword);
 }
 
 export function getCategoryColor(category: DashboardCategory) {
@@ -155,6 +179,34 @@ export function isRecentProcessedReceipt(receipt: Receipt) {
 
 export function getLocalMonthLabel(date = new Date()) {
   return new Intl.DateTimeFormat("en-GB", { month: "long" }).format(date);
+}
+
+export function getMonthYearLabel(date = new Date()) {
+  return new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric" }).format(date);
+}
+
+export function getMonthKey(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  return `${year}-${month}`;
+}
+
+export function addMonths(date: Date, amount: number) {
+  return new Date(date.getFullYear(), date.getMonth() + amount, 1);
+}
+
+export function isSameMonth(left: Date, right: Date) {
+  return left.getFullYear() === right.getFullYear() && left.getMonth() === right.getMonth();
+}
+
+export function isInMonthKey(value: string, monthKey: string) {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return false;
+  }
+
+  return getMonthKey(date) === monthKey;
 }
 
 export function isInCurrentMonth(value: string) {

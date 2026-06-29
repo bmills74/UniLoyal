@@ -29,6 +29,7 @@ export type Receipt = {
   currency: string | null;
   vatAmount: number | null;
   paymentMethod: string | null;
+  category: string | null;
   rawText: string | null;
   originalFilePath: string;
   thumbnailPath: string | null;
@@ -92,4 +93,5 @@ export type ReceiptUpdateInput = {
   currency: string | null;
   vatAmount: number | null;
   paymentMethod: string | null;
+  category: string | null;
 };

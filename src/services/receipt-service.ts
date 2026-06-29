@@ -55,6 +55,7 @@ type ReceiptRow = {
   currency: string | null;
   vat_amount: number | null;
   payment_method: string | null;
+  category: string | null;
   raw_text: string | null;
   original_file_path: string;
   thumbnail_path: string | null;
@@ -110,6 +111,7 @@ type CaptureBatchRow = {
   source_type: Receipt["sourceType"];
   status: CaptureBatch["status"];
   asset_count: number;
+  failure_reason: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -141,6 +143,7 @@ function mapReceipt(row: ReceiptRow): Receipt {
     currency: row.currency,
     vatAmount: row.vat_amount,
     paymentMethod: row.payment_method,
+    category: row.category,
     rawText: row.raw_text,
     originalFilePath: row.original_file_path,
     thumbnailPath: row.thumbnail_path,
@@ -185,6 +188,7 @@ function mapCaptureBatch(row: CaptureBatchRow): CaptureBatch {
     sourceType: row.source_type,
     status: row.status,
     assetCount: row.asset_count,
+    failureReason: row.failure_reason,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -260,6 +264,7 @@ async function createCaptureBatchDraft(
       source_type: sourceType,
       status: "uploading",
       asset_count: assetCount,
+      failure_reason: null,
     })
     .select("*")
     .single();
@@ -448,6 +453,8 @@ async function triggerBatchProcessing(batchId: string) {
       .from("capture_batches")
       .update({
         status: "failed",
+        failure_reason:
+          error instanceof Error ? error.message : "Unable to start batch processing.",
         updated_at: new Date().toISOString(),
       })
       .eq("id", batchId);
@@ -630,6 +637,7 @@ export const receiptService = {
         .from("capture_batches")
         .update({
           status: "queued",
+          failure_reason: null,
           updated_at: new Date().toISOString(),
         })
         .eq("id", batch.id)
@@ -664,6 +672,7 @@ export const receiptService = {
     receiptId: string,
     input: ReceiptUpdateInput,
   ): Promise<Receipt> {
+    const hasCoreFields = Boolean(input.purchaseAt && input.totalAmount !== null && input.currency);
     const { data, error } = await supabase
       .from("receipts")
       .update({
@@ -673,6 +682,14 @@ export const receiptService = {
         currency: input.currency,
         vat_amount: input.vatAmount,
         payment_method: input.paymentMethod,
+        category: input.category,
+        ...(hasCoreFields
+          ? {
+              status: "ready" as const,
+              completion_reason: null,
+              failure_reason: null,
+            }
+          : {}),
       })
       .eq("id", receiptId)
       .eq("user_id", userId)
@@ -729,6 +746,21 @@ export const receiptService = {
 
   async deleteReceipt(userId: string, receipt: Receipt) {
     const pages = await this.getReceiptPages(userId, receipt.id);
+    const { data: captureAssetData, error: captureAssetError } = await supabase
+      .from("capture_assets")
+      .select("id, batch_id, original_file_path, thumbnail_path")
+      .eq("receipt_id", receipt.id)
+      .eq("user_id", userId);
+
+    if (captureAssetError) {
+      throw captureAssetError;
+    }
+
+    const captureAssets = (captureAssetData ?? []) as Array<
+      Pick<CaptureAssetRow, "id" | "batch_id" | "original_file_path" | "thumbnail_path">
+    >;
+    const captureAssetIds = captureAssets.map((asset) => asset.id);
+    const captureBatchIds = [...new Set(captureAssets.map((asset) => asset.batch_id))];
 
     const { error } = await supabase
       .from("receipts")
@@ -740,16 +772,54 @@ export const receiptService = {
       throw error;
     }
 
-    const paths = pages
-      .map((page) => page.originalFilePath)
-      .filter((path) => path !== "pending");
+    if (captureAssetIds.length > 0) {
+      const { error: deleteAssetsError } = await supabase
+        .from("capture_assets")
+        .delete()
+        .in("id", captureAssetIds)
+        .eq("user_id", userId);
 
-    if (receipt.thumbnailPath) {
-      paths.push(receipt.thumbnailPath);
+      if (deleteAssetsError) {
+        throw deleteAssetsError;
+      }
     }
 
-    if (paths.length > 0) {
-      const storage = await supabase.storage.from(bucketName).remove(paths);
+    for (const batchId of captureBatchIds) {
+      const { data: remainingAssetData, error: remainingAssetError } = await supabase
+        .from("capture_assets")
+        .select("id")
+        .eq("batch_id", batchId)
+        .eq("user_id", userId)
+        .limit(1);
+
+      if (remainingAssetError) {
+        throw remainingAssetError;
+      }
+
+      if ((remainingAssetData ?? []).length === 0) {
+        const { error: deleteBatchError } = await supabase
+          .from("capture_batches")
+          .delete()
+          .eq("id", batchId)
+          .eq("user_id", userId);
+
+        if (deleteBatchError) {
+          throw deleteBatchError;
+        }
+      }
+    }
+
+    const paths = [
+      receipt.originalFilePath,
+      receipt.thumbnailPath,
+      ...pages.flatMap((page) => [page.originalFilePath, page.thumbnailPath]),
+      ...captureAssets.flatMap((asset) => [asset.original_file_path, asset.thumbnail_path]),
+    ].filter((path): path is string => Boolean(path && path !== "pending"));
+
+    const uniquePaths = [...new Set(paths)];
+
+    if (uniquePaths.length > 0) {
+      const storage = await supabase.storage.from(bucketName).remove(uniquePaths);
 
       if (storage.error) {
         throw storage.error;

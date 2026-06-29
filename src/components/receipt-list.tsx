@@ -81,6 +81,9 @@ export function ReceiptList({
           </Text>
           <View style={styles.actions}>
             <Link href={`/receipt/${receipt.id}`}>View</Link>
+            {!receipt.purchaseAt ? (
+              <Link href={`/receipt/${receipt.id}/edit?focus=date`}>Add date</Link>
+            ) : null}
             <Link href={`/receipt/${receipt.id}/edit`}>Edit</Link>
             <TouchableOpacity onPress={() => void onDelete(receipt)}>
               <Text style={styles.delete}>Delete</Text>

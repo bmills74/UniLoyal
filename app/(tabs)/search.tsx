@@ -3,12 +3,31 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { Alert, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { CaptureBatchList } from "@/src/components/capture-batch-list";
+import { PendingUploadList } from "@/src/components/pending-upload-list";
 import { ReceiptList } from "@/src/components/receipt-list";
 import { ScreenContainer } from "@/src/components/screen-container";
+import { usePendingUploads } from "@/src/hooks/use-pending-uploads";
 import { useReceiptSearch } from "@/src/hooks/use-receipt-search";
 import { useReceipts } from "@/src/hooks/use-receipts";
 import { DashboardCategory } from "@/src/types/dashboard";
 import { Receipt } from "@/src/types/receipt";
+
+function formatMonthFilterLabel(month: string) {
+  if (month === "current") {
+    return "This month";
+  }
+
+  const [year, monthNumber] = month.split("-").map((part) => Number(part));
+
+  if (!year || !monthNumber) {
+    return month;
+  }
+
+  return new Intl.DateTimeFormat("en-GB", {
+    month: "long",
+    year: "numeric",
+  }).format(new Date(year, monthNumber - 1, 1));
+}
 
 function formatDuplicateAmount(receipt: Receipt) {
   if (receipt.totalAmount === null) {
@@ -27,11 +46,16 @@ export default function SearchScreen() {
   const params = useLocalSearchParams<{
     query?: string;
     category?: DashboardCategory;
-    month?: "current";
+    month?: string;
     duplicate?: "review";
   }>();
   const [query, setQuery] = useState(params.query ?? "");
   const [deletingDuplicates, setDeletingDuplicates] = useState(false);
+  const {
+    uploads: pendingUploads,
+    revision: pendingUploadRevision,
+    dismissUpload,
+  } = usePendingUploads();
   const {
     receipts,
     captureBatches,
@@ -45,10 +69,17 @@ export default function SearchScreen() {
   const effectiveQuery = query;
   const activeCategory = params.category ?? null;
   const activeMonth = params.month ?? null;
+  const activeMonthLabel = activeMonth ? formatMonthFilterLabel(activeMonth) : null;
 
   useEffect(() => {
     setQuery(params.query ?? "");
   }, [params.query]);
+
+  useEffect(() => {
+    if (pendingUploadRevision > 0) {
+      void reload({ silent: true });
+    }
+  }, [pendingUploadRevision, reload]);
 
   const filteredReceipts = useReceiptSearch(receipts, effectiveQuery, {
     category: activeCategory,
@@ -58,14 +89,33 @@ export default function SearchScreen() {
     () => receipts.filter((receipt) => receipt.status === "duplicate"),
     [receipts],
   );
+  const needsAttentionReceipts = useMemo(
+    () =>
+      receipts.filter(
+        (receipt) =>
+          receipt.status !== "duplicate" &&
+          receipt.status !== "failed" &&
+          receipt.purchaseAt === null,
+      ),
+    [receipts],
+  );
+  const needsAttentionReceiptIds = useMemo(
+    () => new Set(needsAttentionReceipts.map((receipt) => receipt.id)),
+    [needsAttentionReceipts],
+  );
   const regularFilteredReceipts = useMemo(
-    () => filteredReceipts.filter((receipt) => receipt.status !== "duplicate"),
-    [filteredReceipts],
+    () =>
+      filteredReceipts.filter(
+        (receipt) =>
+          receipt.status !== "duplicate" &&
+          !needsAttentionReceiptIds.has(receipt.id),
+      ),
+    [filteredReceipts, needsAttentionReceiptIds],
   );
   const description = useMemo(() => {
     const filters = [
       activeCategory ? activeCategory : null,
-      activeMonth === "current" ? "This month" : null,
+      activeMonthLabel,
     ].filter(Boolean);
 
     if (!effectiveQuery.trim() && filters.length === 0) {
@@ -81,7 +131,7 @@ export default function SearchScreen() {
     }
 
     return `Showing ${filters.join(" · ")}.`;
-  }, [activeCategory, activeMonth, effectiveQuery]);
+  }, [activeCategory, activeMonthLabel, effectiveQuery]);
 
   const hasDrilldownFilters = Boolean(
     activeCategory || activeMonth || params.duplicate === "review",
@@ -105,6 +155,7 @@ export default function SearchScreen() {
 
   return (
     <ScreenContainer scrollable>
+      <PendingUploadList uploads={pendingUploads} onDismiss={dismissUpload} />
       <CaptureBatchList batches={captureBatches} onDelete={removeCaptureBatch} />
       {duplicateReceipts.length > 0 ? (
         <View
@@ -176,6 +227,46 @@ export default function SearchScreen() {
           </View>
         </View>
       ) : null}
+      {needsAttentionReceipts.length > 0 && !effectiveQuery.trim() && !activeCategory && !activeMonth ? (
+        <View style={styles.attentionSection}>
+          <View style={styles.attentionHeader}>
+            <View style={styles.attentionCopy}>
+              <Text style={styles.attentionTitle}>Needs attention</Text>
+              <Text style={styles.attentionDescription}>
+                Add missing dates so these receipts count correctly in your dashboard.
+              </Text>
+            </View>
+          </View>
+          <View style={styles.attentionList}>
+            {needsAttentionReceipts.map((receipt) => (
+              <View key={receipt.id} style={styles.attentionCard}>
+                <View style={styles.attentionCardTop}>
+                  <View style={styles.attentionCardCopy}>
+                    <Text style={styles.attentionRetailer}>
+                      {receipt.retailerName ?? "Receipt processing..."}
+                    </Text>
+                    <Text style={styles.attentionMeta}>
+                      Missing purchase date · {formatDuplicateAmount(receipt)}
+                    </Text>
+                  </View>
+                  <Text style={styles.attentionBadge}>Date needed</Text>
+                </View>
+                <View style={styles.attentionActions}>
+                  <Pressable onPress={() => router.push(`/receipt/${receipt.id}`)}>
+                    <Text style={styles.viewText}>View</Text>
+                  </Pressable>
+                  <Pressable onPress={() => router.push(`/receipt/${receipt.id}/edit?focus=date`)}>
+                    <Text style={styles.addDateText}>Add date</Text>
+                  </Pressable>
+                  <Pressable onPress={() => void removeReceipt(receipt)}>
+                    <Text style={styles.deleteText}>Delete</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ))}
+          </View>
+        </View>
+      ) : null}
       <View style={styles.searchBox}>
         <TextInput
           value={effectiveQuery}
@@ -193,7 +284,7 @@ export default function SearchScreen() {
               {[
                 params.duplicate === "review" ? "Duplicate review" : null,
                 activeCategory,
-                activeMonth === "current" ? "This month" : null,
+                activeMonthLabel,
               ]
                 .filter(Boolean)
                 .join(" · ")}
@@ -306,9 +397,82 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 16,
   },
+  attentionSection: {
+    marginBottom: 16,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: "#fed7aa",
+    backgroundColor: "#fff7ed",
+    padding: 18,
+    gap: 14,
+  },
+  attentionHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    gap: 12,
+  },
+  attentionCopy: {
+    flex: 1,
+    gap: 4,
+  },
+  attentionTitle: {
+    fontSize: 20,
+    fontWeight: "700",
+    color: "#18181b",
+  },
+  attentionDescription: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: "#5c5146",
+  },
+  attentionList: {
+    gap: 10,
+  },
+  attentionCard: {
+    backgroundColor: "#ffffff",
+    borderWidth: 1,
+    borderColor: "#fed7aa",
+    borderRadius: 16,
+    padding: 16,
+    gap: 10,
+  },
+  attentionCardTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  attentionCardCopy: {
+    flex: 1,
+    gap: 4,
+  },
+  attentionRetailer: {
+    fontSize: 17,
+    fontWeight: "700",
+    color: "#18181b",
+  },
+  attentionMeta: {
+    fontSize: 14,
+    color: "#71717a",
+  },
+  attentionBadge: {
+    color: "#c2410c",
+    fontSize: 12,
+    fontWeight: "700",
+    textTransform: "uppercase",
+    letterSpacing: 0.6,
+  },
+  attentionActions: {
+    flexDirection: "row",
+    gap: 16,
+  },
   viewText: {
     color: "#0f766e",
     fontWeight: "600",
+  },
+  addDateText: {
+    color: "#0f766e",
+    fontWeight: "700",
   },
   deleteText: {
     color: "#b91c1c",

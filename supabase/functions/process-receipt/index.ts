@@ -13,6 +13,7 @@ const supportedImageMimeTypes = new Set([
   "image/webp",
   "image/gif",
 ]);
+const supportedPdfMimeTypes = new Set(["application/pdf"]);
 
 type ReceiptRow = {
   id: string;
@@ -380,7 +381,7 @@ function arrayBufferToBase64(buffer: ArrayBuffer) {
 function detectCompletion(rawText: string) {
   const normalized = rawText.toLowerCase();
 
-  const hasTotal = /\b(total|amount due|grand total|balance due)\b/.test(normalized);
+  const hasTotal = /\b(total|amount due|grand total|balance due|sum)\b/.test(normalized);
   const hasPayment = /\b(card|cash|visa|mastercard|amex|debit|credit)\b/.test(normalized);
   const hasFooter =
     /\b(thank you|thanks for shopping|vat reg|returns|visit again|receipt)\b/.test(
@@ -429,8 +430,16 @@ function extractTotalFromRawText(rawText: string) {
     /\bbalance\s*due\b/i,
     /\btotal\s*due\b/i,
     /^\s*total\b/i,
+    /^\s*sum\b/i,
+    /\b(visa|mastercard|amex|debit|credit|card|cash)\b/i,
   ];
-  const excludedMatchers = [/\bsub[\s-]*total\b/i, /\btax\b/i, /\bvat\b/i, /\bdiscount\b/i];
+  const excludedMatchers = [
+    /\bsub[\s-]*total\b/i,
+    /\btax\b/i,
+    /\bvat\b/i,
+    /\bdiscount\b/i,
+    /\bchange\b/i,
+  ];
 
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     const line = lines[index];
@@ -445,7 +454,7 @@ function extractTotalFromRawText(rawText: string) {
 
     const amounts = [...line.matchAll(/-?(?:\d+[.,])?\d+\.\d{2}\b|-?\d+[.,]\d{2}\b/g)]
       .map((match) => normalizeNumber(match[0]))
-      .filter((value): value is number => value !== null);
+      .filter((value): value is number => value !== null && value > 0);
 
     if (amounts.length > 0) {
       return amounts[amounts.length - 1];
@@ -660,7 +669,26 @@ async function requireAuthenticatedUser(
   return data.user;
 }
 
-async function runOpenAiReceiptOcr(imageBase64: string, mimeType: string) {
+function getFilenameFromPath(path: string) {
+  return path.split("/").pop() || "receipt";
+}
+
+function buildOpenAiFileInput(fileBase64: string, mimeType: string, filename: string) {
+  if (supportedPdfMimeTypes.has(mimeType)) {
+    return {
+      type: "input_file",
+      filename,
+      file_data: `data:${mimeType};base64,${fileBase64}`,
+    };
+  }
+
+  return {
+    type: "input_image",
+    image_url: `data:${mimeType};base64,${fileBase64}`,
+  };
+}
+
+async function runOpenAiReceiptOcr(fileBase64: string, mimeType: string, filename: string) {
   if (!openAiApiKey) {
     throw new Error("OPENAI_API_KEY is not configured for the process-receipt function.");
   }
@@ -690,12 +718,9 @@ async function runOpenAiReceiptOcr(imageBase64: string, mimeType: string) {
             {
               type: "input_text",
               text:
-                'Read this receipt image and return a JSON object with these exact keys: raw_text, retailer_name, purchase_at, total_amount, currency, vat_amount, payment_method, ocr_confidence, items. purchase_at should be an ISO 8601 string or null. total_amount and vat_amount should be numbers or null. ocr_confidence should be a number between 0 and 1 or null. items should be an array of objects with these exact keys: description, normalized_name, size_label, size_value, size_unit, quantity, unit_price, line_total, price_per_unit, price_unit, confidence. size_label should capture pack size or volume like 375g or 1L when visible. size_value should be a numeric size only. size_unit should be the normalized unit like g, kg, ml, l, pk, ct. price_per_unit should be the normalized numeric price per base unit when derivable, and price_unit should be the corresponding unit like kg, l, pk, ct. Return an empty array when line items are not reliable enough to extract.',
+                'Read this receipt file and return a JSON object with these exact keys: raw_text, retailer_name, purchase_at, total_amount, currency, vat_amount, payment_method, ocr_confidence, items. purchase_at should be an ISO 8601 string or null. total_amount and vat_amount should be numbers or null. Treat labels such as Total, Grand Total, Amount Due, Balance Due, Sum, and payment lines such as Visa/Card/Cash as possible total_amount sources. ocr_confidence should be a number between 0 and 1 or null. items should be an array of objects with these exact keys: description, normalized_name, size_label, size_value, size_unit, quantity, unit_price, line_total, price_per_unit, price_unit, confidence. size_label should capture pack size or volume like 375g or 1L when visible. size_value should be a numeric size only. size_unit should be the normalized unit like g, kg, ml, l, pk, ct. price_per_unit should be the normalized numeric price per base unit when derivable, and price_unit should be the corresponding unit like kg, l, pk, ct. Return an empty array when line items are not reliable enough to extract.',
             },
-            {
-              type: "input_image",
-              image_url: `data:${mimeType};base64,${imageBase64}`,
-            },
+            buildOpenAiFileInput(fileBase64, mimeType, filename),
           ],
         },
       ],
@@ -972,13 +997,11 @@ Deno.serve(async (request) => {
 
       const mimeType = extensionToMimeType(page.original_file_path);
 
-      if (!supportedImageMimeTypes.has(mimeType)) {
+      if (!supportedImageMimeTypes.has(mimeType) && !supportedPdfMimeTypes.has(mimeType)) {
         await failReceipt(
           supabase,
           receiptId,
-          mimeType === "application/pdf"
-            ? "PDF OCR is not implemented yet for this provider path."
-            : "Unsupported receipt file type for OCR.",
+          "Unsupported receipt file type for OCR.",
         );
         return jsonResponse(200, {
           receiptId,
@@ -995,8 +1018,12 @@ Deno.serve(async (request) => {
         throw storageError;
       }
 
-      const imageBase64 = arrayBufferToBase64(await fileData.arrayBuffer());
-      const parsed = await runOpenAiReceiptOcr(imageBase64, mimeType);
+      const fileBase64 = arrayBufferToBase64(await fileData.arrayBuffer());
+      const parsed = await runOpenAiReceiptOcr(
+        fileBase64,
+        mimeType,
+        getFilenameFromPath(page.original_file_path),
+      );
 
       await updateReceiptPage(supabase, page.id, {
         raw_text: parsed.raw_text,

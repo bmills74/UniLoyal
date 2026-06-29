@@ -2,6 +2,7 @@ import { useMemo } from "react";
 
 import {
   classifyReceiptCategory,
+  isInMonthKey,
   isInCurrentMonth,
   isRecentProcessedReceipt,
 } from "@/src/lib/dashboard";
@@ -10,7 +11,7 @@ import { Receipt } from "@/src/types/receipt";
 
 type ReceiptSearchFilters = {
   category?: DashboardCategory | null;
-  month?: "current" | null;
+  month?: string | null;
 };
 
 export function useReceiptSearch(
@@ -28,8 +29,13 @@ export function useReceiptSearch(
         }
       }
 
-      if (filters?.month === "current") {
-        if (!receipt.purchaseAt || !isInCurrentMonth(receipt.purchaseAt)) {
+      if (filters?.month) {
+        const matchesMonth =
+          filters.month === "current"
+            ? receipt.purchaseAt && isInCurrentMonth(receipt.purchaseAt)
+            : receipt.purchaseAt && isInMonthKey(receipt.purchaseAt, filters.month);
+
+        if (!matchesMonth) {
           return false;
         }
       }

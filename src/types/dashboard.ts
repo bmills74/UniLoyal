@@ -35,6 +35,7 @@ export type DashboardReminder = {
 };
 
 export type DashboardInsights = {
+  monthKey: string;
   monthLabel: string;
   heroTitle: string;
   heroAmountLabel: string;
@@ -42,6 +43,7 @@ export type DashboardInsights = {
   heroReceiptCountLabel: string | null;
   categorySpends: DashboardCategorySpend[];
   highlights: DashboardHighlight[];
+  patternHighlights: DashboardHighlight[];
   recentReceipts: DashboardRecentReceipt[];
   duplicateCount: number;
   reminder: DashboardReminder | null;

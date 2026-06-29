@@ -21,6 +21,7 @@ export type CaptureBatch = {
   sourceType: ReceiptSourceType;
   status: CaptureBatchStatus;
   assetCount: number;
+  failureReason: string | null;
   createdAt: string;
   updatedAt: string;
 };

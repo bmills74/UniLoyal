@@ -74,6 +74,8 @@ export function CaptureBatchList({ batches, onDelete }: CaptureBatchListProps) {
           <Text style={styles.supporting}>
             {isTimedOut(batch)
               ? "This batch appears to have timed out. You can delete it and try the upload again."
+              : batch.status === "failed" && batch.failureReason
+              ? batch.failureReason
               : batch.status === "needs_review"
               ? "Some captures could not be grouped cleanly yet."
               : "Receipts will appear below once the worker creates them."}

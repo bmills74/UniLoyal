@@ -58,3 +58,15 @@ export function buildThumbnailPath(userId: string, receiptId: string) {
 
   return `receipts/${safeUserId}/${safeReceiptId}/thumbnail.jpg`;
 }
+
+export function buildVoucherOriginalPath(
+  userId: string,
+  voucherId: string,
+  fileName: string,
+) {
+  const safeUserId = sanitizePathSegment(userId);
+  const safeVoucherId = sanitizePathSegment(voucherId);
+  const extension = getFileExtension(fileName);
+
+  return `receipts/${safeUserId}/vouchers/${safeVoucherId}/original.${extension}`;
+}
